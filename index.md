@@ -156,7 +156,8 @@ mac默认的datadir位于$HOME/Library/Ethereum，HTTP默认端口号8545，WebS
 utils.SetNodeConfig()代码位于cmd/utils/flags.go，主要是检查有没有一些global的配 
  置，如果有的话覆盖掉刚刚的默认配置。代码比较简单就不分析了。  
   
-接下来就是调用node.New()创建结点了，代码位于node/node.go：  
+接下来就是调用node.New()创建结点了，代码位于node/node.go：
+```  
 func New(conf *Config) (*Node, error) {  
     // Copy config and resolve the datadir so future changes to the current  
     // working directory don't affect the node.  
@@ -169,13 +170,11 @@ func New(conf *Config) (*Node, error) {
         }  
         conf.DataDir = absdatadir  
     }  
- 
-    ……  
- 
+   ....
     // Ensure that the AccountManager method works before the node has started.  
     // We rely on this in cmd/geth.  
     am, ephemeralKeystore, err := makeAccountManager(conf)  
-    ……  
+   .... 
  
     // Note: any interaction with Config that would create/touch files  
     // in the data directory or instance directory is delayed until Start.  
@@ -191,7 +190,8 @@ func New(conf *Config) (*Node, error) {
         log:               conf.Logger,  
     }, nil  
 }  
-  
+```
+
 可以看出，主要做了3件事：  
   
 I. 把datadir转成绝对路径  
