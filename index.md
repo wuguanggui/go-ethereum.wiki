@@ -1,6 +1,7 @@
 ## 以太坊的启动流程
 
-以太坊入口代码位于cmd/geth/main.go，先看一下main()函数：  
+以太坊入口代码位于cmd/geth/main.go，先看一下main()函数：
+  
 func main() {  
     if err := app.Run(os.Args); err != nil {   
         fmt.Fprintln(os.Stderr, err)  
