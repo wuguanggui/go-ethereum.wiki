@@ -13,7 +13,8 @@ func main() {
 ![启动图片](https://img-blog.csdn.net/20180521223547466)
 
 可以看到，main()并不是真正意义上的入口，在初始化完常量和变量以后，会先调用模块的init()函数，然 
- 后才是main()函数。所以初始化的工作是在init()函数里完成的：  
+ 后才是main()函数。所以初始化的工作是在init()函数里完成的： 
+``` 
 func init() {  
     // Initialize the CLI app and start Geth  
     app.Action = geth  
@@ -47,6 +48,7 @@ func init() {
         return nil  
     }  
 }  
+```
 
 可以看到：app.Action=geth，如果没有添加任何command参数的话，主入口是geth()函数。  
   
@@ -59,13 +61,15 @@ II. metrics.CollectProcessMetrics()：创建一个goroutine，每3秒监测一�
   
 III. utils.SetupNetwork()：配置gas limit值  
 
-下面开始看geth()函数：  
+下面开始看geth()函数：
+```  
 func geth(ctx *cli.Context) error {  
     node := makeFullNode(ctx)  
     startNode(ctx, node)  
     node.Wait()  
     return nil  
 }  
+```
 
 可以看到，主要做了3件事情：  
   
@@ -78,13 +82,15 @@ III. 结点进入等待状态
 下面一个一个的分析：  
 
 # 1. 创建结点
+```
 func makeFullNode(ctx *cli.Context) *node.Node {  
     stack, cfg := makeConfigNode(ctx)  
     utils.RegisterEthService(stack, &cfg.Eth)  
     ……  
     return stack  
 }  
- 
+```
+
 中间一堆代码默认情况下不会走进去，先忽略～   
 
 所以这个函数就干了2件事：创建结点、注册EthService。  
