@@ -5,7 +5,7 @@
 func main() {  
     if err := app.Run(os.Args); err != nil {   
         fmt.Fprintln(os.Stderr, err)  
-       os.Exit(1)  
+       os.Exit(1)
   }  
 }  
 ```
@@ -97,6 +97,7 @@ func makeFullNode(ctx *cli.Context) *node.Node {
 
 ## 1.1 创建结点
 先看makeConfigNode()函数：  
+```
 func makeConfigNode(ctx *cli.Context) (*node.Node, gethConfig) {  
     // Load defaults.  
     cfg := gethConfig{  
@@ -129,10 +130,12 @@ func makeConfigNode(ctx *cli.Context) (*node.Node, gethConfig) {
    
     return stack, cfg  
 }  
+```
   
 主要是初始化和加载一些配置，其中最重要的一行是通过node.New()创建结点，变量名叫stack，代表协议栈的含义。  
   
 先看一下结点的默认配置，代码位于node/defaults.go：  
+```
 var DefaultConfig = Config{  
     DataDir:          DefaultDataDir(),  
     HTTPPort:         DefaultHTTPPort,  
@@ -146,7 +149,8 @@ var DefaultConfig = Config{
         NAT:        nat.Any(),  
     },  
 }  
-  
+```
+
 mac默认的datadir位于$HOME/Library/Ethereum，HTTP默认端口号8545，WebSocket默认端口号8546，P2P默认端口号30303，最大支持25个对等结点。  
 
 utils.SetNodeConfig()代码位于cmd/utils/flags.go，主要是检查有没有一些global的配 
