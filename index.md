@@ -86,7 +86,7 @@ III. 结点进入等待状态
 func makeFullNode(ctx *cli.Context) *node.Node {  
     stack, cfg := makeConfigNode(ctx)  
     utils.RegisterEthService(stack, &cfg.Eth)  
-    ……  
+    .... 
     return stack  
 }  
 ```
@@ -213,11 +213,14 @@ II. config：创建该结点使用的配置
 III. serviceFuncs：一个函数指针数组，保存所有注册Service的构造函数  
   
 那么Service是一个什么样的概念呢？先看一下构造函数的原型：  
-  
+
+``` 
 type ServiceConstructor func(ctx *ServiceContext) (Service, error)
-  
+```
+
 出现了两个新类型：ServiceContext和Service。先看一下ServiceContext的定义：  
-  
+
+``` 
 // ServiceContext is a collection of service independent options inherited from  
 // the protocol stack, that is passed to all constructors to be optionally used;  
 // as well as utility methods to operate on the service environment.  
@@ -227,11 +230,13 @@ type ServiceContext struct {
     EventMux       *event.TypeMux           // Event multiplexer used for decoupled notifications  
     AccountManager *accounts.Manager        // Account manager created by the node.  
 }  
-  
+```
+
 从注释可以看出，ServiceContext主要是存储了一些从结点（或者叫协议栈）那里继承过来的、和具体Service无关的一些信息，比如结点config、account manager等。其中有一个services字段保存了当前正在运行的所有Service，是一个map类型，key是Service的类型，value是Service实例。  
   
 接下来看一下Service的定义：  
 
+```
 type Service interface {  
     // Protocols retrieves the P2P protocols the service wishes to start.  
     Protocols() []p2p.Protocol  
@@ -247,11 +252,14 @@ type Service interface {
     // are all terminated.  
     Stop() error  
 }  
+```
   
 Service是一个接口，定义了4个需要实现的函数。换句话说，任何实现了这4个方法的类型，都可以称之为一个Service  
   
 ## 1.2 注册eth Service
-接下来分析utils.RegisterEthService()方法：（cmd/utils/flags.go）  
+接下来分析utils.RegisterEthService()方法：（cmd/utils/flags.go）
+  
+```
 func RegisterEthService(stack *node.Node, cfg *eth.Config) {  
     var err error  
     if cfg.SyncMode == downloader.LightSync {  
@@ -272,8 +280,11 @@ func RegisterEthService(stack *node.Node, cfg *eth.Config) {
         Fatalf("Failed to register the Ethereum service: %v", err)  
     }  
 }  
+```
     
 这里有2个分支，如果是配置成轻量级结点会进上面那个分支，如果是全结点会进else分支。然后调用Node的Register()方法注册Service：（node/node.go）  
+
+```
 func (n *Node) Register(constructor ServiceConstructor) error {  
     n.lock.Lock()  
     defer n.lock.Unlock()  
@@ -283,9 +294,12 @@ func (n *Node) Register(constructor ServiceConstructor) error {
     n.serviceFuncs = append(n.serviceFuncs, constructor)  
     return nil  
 }  
-  
+```
+
 # 2. 启动结点
 我们回到cmd/geth/main.go分析下一个函数startNode()：  
+
+```
 func startNode(ctx *cli.Context, stack *node.Node) {  
     // Start up the node itself  
     utils.StartNode(stack)  
@@ -293,8 +307,11 @@ func startNode(ctx *cli.Context, stack *node.Node) {
     // Subscribe and process account related events  
     ……  
 }  
-  
+```
+
 后面一部分订阅和处理账号event相关的代码先忽略，看一下utils.StartNode()函数，代码位于cmd/utils/cmd.go：  
+
+```
 func StartNode(stack *node.Node) {  
     if err := stack.Start(); err != nil {  
         Fatalf("Error starting protocol stack: %v", err)  
@@ -315,6 +332,8 @@ func StartNode(stack *node.Node) {
         debug.Exit() // ensure trace and CPU profile data is flushed.  
     }()  
 }  
+```
+
 后半段的goroutine主要是为了捕获中断信号以停止结点运行的，所以这里实际就是调用了Node的Start()函数。这个函数比较长，我们分成几段来看：  
   
 I. 创建P2P server  
@@ -329,6 +348,8 @@ V. 启动RPC server
 
 2.1 创建P2P server
 以太坊是一个去中心化的平台，所以首要任务是创建P2P server：  
+
+```
 func (n *Node) Start() error {  
     ……  
     n.lock.Lock()  
@@ -362,10 +383,12 @@ func (n *Node) Start() error {
  
     ……  
 }  
-  
+```
+
 代码首先做了一些检查工作：加锁、判断结点是否已经运行、检查datadir是否可以打开，然后初始化P2P server配置，最后用该配置创建了一个p2p.Server实例。首先初始化Node中的services字段，然后遍历serviceFuncs，也就是之前注册的所有Service的构造函数列表。在创建Service实例之前，先为每个Service创建一个ServiceContext，之前提到过，ServiceContext里存储的是从Node继承过来的一些信息。接着通过构造函数创建Service实例，然后加入到service这个map中。  
 
 ## 2.2 创建Service
+```
     // Otherwise copy and specialize the P2P configuration  
     services := make(map[reflect.Type]Service)  
     for _, constructor := range n.serviceFuncs {  
@@ -390,11 +413,13 @@ func (n *Node) Start() error {
         }  
         services[kind] = service  
     }  
-  
+ 
+```
 首先初始化Node中的services字段，然后遍历serviceFuncs，也就是之前注册的所有Service的构造函数列表。在创建Service实例之前，先为每个Service创建一个ServiceContext，之前提到过，ServiceContext里存储的是从Node继承过来的一些信息。接着通过构造函数创建Service实例，然后加入到service这个map中。  
 
 ## 2.3 启动P2P server
-    // Gather the protocols and start the freshly assembled P2P server  
+```
+ // Gather the protocols and start the freshly assembled P2P server  
     for _, service := range services {  
         running.Protocols = append(running.Protocols,  
  service.Protocols()...)  
@@ -402,7 +427,8 @@ func (n *Node) Start() error {
     if err := running.Start(); err != nil {  
         return convertFileLockError(err)  
     }  
-  
+```
+
 首先把所有Service支持的协议集合到一起，然后调用p2p.Server的Start()方法启动P2P  
  server（代码位于p2p/server.go）。P2P server会绑定一个UDP端口和一个TCP端口，端口号是 
  相同的（默认30303）。UDP端口主要用于结点发现，TCP端口主要用于业务数据传输，基于RLPx加密 
@@ -417,6 +443,7 @@ III. 侦听TCP端口：用于业务数据传输，基于RLPx协议
 IV. 发起TCP请求连接到其他结点：也是启动goroutine完成  
   
 相对应的代码如下所示：  
+```
 func (srv *Server) Start() (err error) {  
     ……  
     srv.running = true  
@@ -480,8 +507,10 @@ func (srv *Server) Start() (err error) {
     go srv.run(dialer)  
     ……  
 }  
-  
+```
+
 ## 2.4 启动Service
+```
     // Start each of the services  
     started := []reflect.Type{}  
     for kind, service := range services {  
@@ -496,11 +525,13 @@ func (srv *Server) Start() (err error) {
         }  
         // Mark the service started for potential cleanup  
         started = append(started, kind)  
-    }  
-  
+    }   
+```
+
 主要就是依次调用每个Service的Start()方法，然后把启动的Service的类型存储到started表中。另外如果启动过程中发现某个Service之前已经启动过了，则返回错误。  
 
 ## 2.5 启动RPC server
+```
     // Lastly start the configured RPC interfaces  
     if err := n.startRPC(services); err != nil {  
         for _, service := range services {  
@@ -509,7 +540,8 @@ func (srv *Server) Start() (err error) {
         running.Stop()  
         return err  
     }  
-  
+```
+
 RPC即远程调用接口，也就是Service对外暴露出来的API。具体调用方式可以分为以下几种：  
   
 I. InProc：进程内调用，严格来说这种不能算是RPC，不过出于架构上的统一，以太坊也为这种调用方式配置了一个handler  
@@ -521,6 +553,7 @@ III. HTTP：通过HTTP协议调用
 IV. WS：通过WebSocket调用  
   
 接下来看下startRPC()函数就比较清楚了，主要就是启动这几项RPC服务。每种RPC服务都需要提供一个handler，另外除了InProc之外，其他3种服务还需要启动一个server来监听外部连接请求。RPC具体实现细节留待后面的文章分析。代码如下：  
+```
  func (n *Node) startRPC(services map[reflect.Type]Service) error {  
     // Gather all the possible APIs to surface  
     apis := n.apis()  
@@ -552,11 +585,13 @@ IV. WS：通过WebSocket调用
     n.rpcAPIs = apis  
     return nil  
 }  
-  
+```
+
 # 3. 结点进入等待状态
 其实就是让主线程进入阻塞状态，保持进程不退出，直到从channel中收到stop消息。  
   
 具体就是调用Node的Wait()函数：  
+```
 func (n *Node) Wait() {  
     n.lock.RLock()  
     if n.server == nil {  
@@ -568,7 +603,7 @@ func (n *Node) Wait() {
    
     <-stop  
 }  
-  
+```
 I. 以太坊启动主要做了3件事：创建结点、启动结点、结点进入等待状态  
   
 II. 创建结点过程主要做了2件事：根据配置创建Node实例、注册eth Service  
