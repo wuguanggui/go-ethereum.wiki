@@ -10,7 +10,7 @@ func main() {
 }  
 ```
 我们了解一下Go语言的执行流程就明白了，借用网上的一张神图:  
-![启动图片](https://img-blog.csdn.net/20180521223547466)
+![启动图片](https://github.com/wuguanggui/checkout/blob/master/20180521223547466.png)
 
 可以看到，main()并不是真正意义上的入口，在初始化完常量和变量以后，会先调用模块的init()函数，然 
  后才是main()函数。所以初始化的工作是在init()函数里完成的： 
