@@ -1,14 +1,14 @@
 ## 以太坊的启动流程
 
 以太坊入口代码位于cmd/geth/main.go，先看一下main()函数：
-  
+```  
 func main() {  
     if err := app.Run(os.Args); err != nil {   
         fmt.Fprintln(os.Stderr, err)  
        os.Exit(1)  
   }  
 }  
-
+```
 我们了解一下Go语言的执行流程就明白了，借用网上的一张神图:  
 ![启动图片](https://img-blog.csdn.net/20180521223547466)
 
