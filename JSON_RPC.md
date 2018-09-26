@@ -103,3 +103,55 @@ func (n *Node) Start() error {
 ```
 在Node的startRPC()函数中，首先会调用每个Service的APIs()函数，把所有RPC API收集到一个数组中：
 ```
+ // Gather all the possible APIs to surface
+    apis := n.apis()
+    for _, service := range services {
+        apis = append(apis, service.APIs()...)
+    }
+```
+我们看一下API结构的定义，代码位于rpc/types.go：
+```
+type API struct {
+    Namespace string      // namespace under which the rpc methods of Service are exposed
+    Version   string      // api version for DApp's
+    Service   interface{} // receiver instance which holds the methods
+    Public    bool        // indication if the methods must be considered safe for public use
+}
+```
+
+这里有一个Namespace的概念，可以理解为API的类别分组，方便管理。用过geth客户端的同学可能有印象，我们会在命令行指定类似下面的参数：
+```
+geth --rpc --rpcapi “eth,net,web3”
+```
+
+这里的eth,net,web3就是Namespace，指定了需要对外暴露哪些类型的RPC API。除了Namespace，还有一个Service字段，注意它的类型是interface{}，而不是我们之前提到的Service接口，所以个人感觉这个命名不太好，改成receiver可能就不容易引起混淆了。那么这个Service指向哪里呢？我们以eth模块为例，看一下返回的API数组里到底存的是什么内容，代码位于eth/backend.go：
+```
+func (s *Ethereum) APIs() []rpc.API {
+   ....
+    // Append all the local APIs and return
+    return append(apis, []rpc.API{
+        {
+            Namespace: "eth",
+            Version:   "1.0",
+            Service:   NewPublicEthereumAPI(s),
+            Public:    true,
+        }, {
+            Namespace: "eth",
+            Version:   "1.0",
+            Service:   NewPublicMinerAPI(s),
+            Public:    true,
+        },
+   ....)
+}
+```
+
+其他先不看，我们先看下NewPublicEthereumAPI是个什么东西，代码位于eth.api.go：
+```
+func NewPublicEthereumAPI(e *Ethereum) *PublicEthereumAPI {
+    return &PublicEthereumAPI{e}
+}
+
+type PublicEthereumAPI struct {
+    e *Ethereum
+}
+```
