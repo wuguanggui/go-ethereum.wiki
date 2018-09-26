@@ -499,7 +499,9 @@ func (s *Server) handle(ctx context.Context, codec ServerCodec, req *serverReque
     ctx := context.Background()
     ctx = context.WithValue(ctx, "remote", r.RemoteAddr)
     ctx = context.WithValue(ctx, "scheme", r.Proto)
-    ctx = context.WithValue(ctx, "local", r.Host)具体实现比较有意思，类似于一个单链表：
+    ctx = context.WithValue(ctx, "local", r.Host)
 ```
+
+具体实现比较有意思，类似于一个单链表：
 
 ![单链表](https://github.com/wuguanggui/checkout/blob/master/20180522132418117.png)
