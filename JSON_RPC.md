@@ -315,4 +315,189 @@ curl -H "Content-Type: application/json" -X POST --data '{"jsonrpc":"2.0","metho
 API调用相关的结构和流程参见下图：
 ![api启动流程](https://github.com/wuguanggui/checkout/blob/master/20180522132144485.png)
 
+下面开始代码分析。还是回到rpc/endpoints.go中的startHTTPEndpoint()函数，主要看后半段：
+```
+func StartHTTPEndpoint(endpoint string, apis []API, modules []string, cors []string, vhosts []string) (net.Listener, *Server, error) {
+    ……
+    var (
+        listener net.Listener
+        err      error
+    )
+    if listener, err = net.Listen("tcp", endpoint); err != nil {
+        return nil, nil, err
+    }
+    go NewHTTPServer(cors, vhosts, handler).Serve(listener)
+    return listener, handler, err
+}
+```
+首先侦听TCP端口，获得listener接口实例。然后创建了一个http.Server实例，并启动一个goroutine调用它的Serve()方法。看一下NewHTTPServer()函数（rpc/http.go）：
+```
+func NewHTTPServer(cors []string, vhosts []string, srv *Server) *http.Server {
+    // Wrap the CORS-handler within a host-handler
+    handler := newCorsHandler(srv, cors)
+    handler = newVHostHandler(vhosts, handler)
+    return &http.Server{Handler: handler}
+}
+```
 
+这里有一个Handler参数，用到了装饰者模式，其实最终实现还是在rpc.Server中。Handler是一个接口，需要实现它的ServerHTTP()函数来处理网络数据，代码如下：
+```
+func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+    ……
+
+    body := io.LimitReader(r.Body, maxRequestContentLength)
+    codec := NewJSONCodec(&httpReadWriteNopCloser{body, w})
+    defer codec.Close()
+
+    w.Header().Set("content-type", contentType)
+    srv.ServeSingleRequest(ctx, codec, OptionMethodInvocation)
+}
+```
+
+这里有一个Handler参数，用到了装饰者模式，其实最终实现还是在rpc.Server中。Handler是一个接口，需要实现它的ServerHTTP()函数来处理网络数据，代码如下：
+```
+func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+    ....
+    body := io.LimitReader(r.Body, maxRequestContentLength)
+    codec := NewJSONCodec(&httpReadWriteNopCloser{body, w})
+    defer codec.Close()
+
+    w.Header().Set("content-type", contentType)
+    srv.ServeSingleRequest(ctx, codec, OptionMethodInvocation)
+}
+```
+
+可以看到，首先创建一个Reader用于读取原始数据，然后创建一个JSON的编解码器，最后调用ServeSingleRequest()函数：
+
+```
+func (s *Server) ServeSingleRequest(ctx context.Context, codec ServerCodec, options CodecOption) {
+    s.serveRequest(ctx, codec, true, options)
+}
+
+func (s *Server) serveRequest(ctx context.Context, codec ServerCodec, singleShot bool, options CodecOption) error {
+   ....
+    s.codecs.Add(codec)
+   ....
+    for atomic.LoadInt32(&s.run) == 1 {
+        reqs, batch, err := s.readRequest(codec)
+       ....
+        // If a single shot request is executing, run and return immediately
+        if singleShot {
+            if batch {
+                s.execBatch(ctx, codec, reqs)
+            } else {
+                s.exec(ctx, codec, reqs[0])
+            }
+            return nil
+        }
+        // For multi-shot connections, start a goroutine to serve and loop back
+        pend.Add(1)
+
+        go func(reqs []*serverRequest, batch bool) {
+            defer pend.Done()
+            if batch {
+                s.execBatch(ctx, codec, reqs)
+            } else {
+                s.exec(ctx, codec, reqs[0])
+            }
+        }(reqs, batch)
+
+    }
+    return nil
+}
+```
+可以看到，就是一个循环，每次调用readRequest()解析请求数据，然后调用exec()或者execBatch()执行API调用。
+首先看一下readRequest()函数：
+
+```
+func (s *Server) readRequest(codec ServerCodec) ([]*serverRequest, bool, Error) {
+    reqs, batch, err := codec.ReadRequestHeaders()
+    ……
+
+    requests := make([]*serverRequest, len(reqs))
+
+    for i, r := range reqs {
+        var ok bool
+        var svc *service
+        ……
+
+        if svc, ok = s.services[r.service]; !ok { // rpc method isn't available
+            requests[i] = &serverRequest{id: r.id, err: &methodNotFoundError{r.service, r.method}}
+            continue
+        }
+        ……
+
+        if callb, ok := svc.callbacks[r.method]; ok { // lookup RPC method
+            requests[i] = &serverRequest{id: r.id, svcname: svc.name, callb: callb}
+            if r.params != nil && len(callb.argTypes) > 0 {
+                if args, err := codec.ParseRequestArguments(callb.argTypes, r.params); err == nil {
+                    requests[i].args = args
+                } else {
+                    requests[i].err = &invalidParamsError{err.Error()}
+                }
+            }
+            continue
+        }
+
+        requests[i] = &serverRequest{id: r.id, err: &methodNotFoundError{r.service, r.method}}
+    }
+
+    return requests, batch, nil
+}
+```
+这里就对应于图上的两个红色箭头部分：首先codec把原始JSON数据解析为一个rpcRequest数组，然后遍历这个数组，根据Namespace找到对应的service，再从service的callbacks表中查询需要调用的method，最后组装成一个新的数据结构serverRequest。
+接着就是调用exec()执行这个severRequest指向的API实现了：
+
+```
+func (s *Server) exec(ctx context.Context, codec ServerCodec, req *serverRequest) {
+    var response interface{}
+    var callback func()
+    if req.err != nil {
+        response = codec.CreateErrorResponse(&req.id, req.err)
+    } else {
+        response, callback = s.handle(ctx, codec, req)
+    }
+
+    if err := codec.Write(response); err != nil {
+        log.Error(fmt.Sprintf("%v\n", err))
+        codec.Close()
+    }
+
+    // when request was a subscribe request this allows these subscriptions to be actived
+    if callback != nil {
+        callback()
+    }
+}
+```
+可以看到调用了handle()方法获取响应数据，然后通过codec组装成JSON发送给请求端。
+
+看一下handle()函数：
+```
+func (s *Server) handle(ctx context.Context, codec ServerCodec, req *serverRequest) (interface{}, func()) {
+    ……
+
+    arguments := []reflect.Value{req.callb.rcvr}
+    if req.callb.hasCtx {
+        arguments = append(arguments, reflect.ValueOf(ctx))
+    }
+    if len(req.args) > 0 {
+        arguments = append(arguments, req.args...)
+    }
+
+    // execute RPC method and return result
+    reply := req.callb.method.Func.Call(arguments)
+    if len(reply) == 0 {
+        return codec.CreateResponse(req.id, nil), nil
+    }
+    ……
+
+    return codec.CreateResponse(req.id, reply[0].Interface()), nil
+}
+```
+首先处理参数列表，如果发现调用的函数需要Context参数则加到最前面。然后就是通过反射调用API了，最后把结果送给codec，按JSON RPC的格式要求组装成响应返回就可以了。这里提到一个Context类型，主要是用来存储一些和请求相关的信息，初始化代码位于rpc/http.go： 
+```
+    ctx := context.Background()
+    ctx = context.WithValue(ctx, "remote", r.RemoteAddr)
+    ctx = context.WithValue(ctx, "scheme", r.Proto)
+    ctx = context.WithValue(ctx, "local", r.Host)具体实现比较有意思，类似于一个单链表：
+```
