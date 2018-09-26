@@ -158,3 +158,54 @@ type PublicEthereumAPI struct {
     e *Ethereum
 }
 ```
+可以看到就，Service 就是一个普通的struct，内部有一个指针指向模块本身，其实就是一个wrapper。
+获得所有RPC API的集合后，就开始启动RPC server了。RPC有4种方式：InProc、IPC、HTTP、WS，在Node中对应的字段都用不同颜色标识了。流程都是类似的，这里以HTTP为例进行分析.
+HTTP相关的有3个字段：
+   * httpEndpoint：这是一个字符串，表示IP和端口号，默认是localhost:8545
+   * httpListener：这是一个接口，调用net.Listen()时返回，包含了Accept()/Close()/Addr()这3个函数，可以用来接受和关闭连接 
+   * httpHandler： 这是一个需要重点分析的结构，定义位于rpc/types.go：
+```
+type Server struct {
+    services serviceRegistry
+
+    run      int32
+    codecsMu sync.Mutex
+    codecs   *set.Set
+}
+```
+```
+type serviceRegistry map[string]*service // collection of services
+```
+可以看到，其中有一个services字段，是一个map，key是Namespace，value是一个service实例。注意这个service类型首字母是小写的，所以是不对外暴露的，定义位于rpc/types.go：
+```
+type service struct {
+    name          string        // name for service
+    typ           reflect.Type  // receiver type
+    callbacks     callbacks     // registered handlers
+    subscriptions subscriptions // available subscriptions/notifications
+}
+```
+
+service中包含了两个字段callbacks和subscriptions，继续看：
+```
+type callbacks map[string]*callback      // collection of RPC callbacks
+type subscriptions map[string]*callback  // collection of subscription callbacks
+```
+```
+type callback struct {
+    rcvr        reflect.Value  // receiver of method
+    method      reflect.Method // callback
+    argTypes    []reflect.Type // input argument types
+    hasCtx      bool           // method's first argument is a context (not included in argTypes)
+    errPos      int            // err return idx, of -1 when method cannot return error
+    isSubscribe bool           // indication if the callback is a subscription
+}
+```
+可以看到，subscription是一种特殊的callback，而callback结构中包含了RPC API所需要的所有信息：
+   * rcvr：方法的接收者，这是一个反射值类型，其实就是指向了之前的NewPublicEthereumAPI
+   * method：对应rcvr中的函数
+   * argTypes：函数参数的类型列表
+   * hasCtx：标识函数的第一个参数是否是context.Context类型
+   * isSubscribe：是否是subscription类型（因为它们共用一个结构定义）
+
+至此，各组件直接的关系就分析完了，可以回顾一下上面的那张图。
