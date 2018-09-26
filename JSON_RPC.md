@@ -209,3 +209,107 @@ type callback struct {
    * isSubscribe：是否是subscription类型（因为它们共用一个结构定义）
 
 至此，各组件直接的关系就分析完了，可以回顾一下上面的那张图。
+
+下面分析一下API注册的具体流程。看一下rpc/endpoints.go中的startHTTPEndpoint()函数：
+```
+func StartHTTPEndpoint(endpoint string, apis []API, modules []string, cors []string, vhosts []string) (net.Listener, *Server, error) {
+   ....
+    handler := NewServer()
+    for _, api := range apis { //遍历api数组
+        if whitelist[api.Namespace] || (len(whitelist) == 0 && api.Public) {
+            if err := handler.RegisterName(api.Namespace, api.Service); err != nil {
+                return nil, nil, err
+            }
+            log.Debug("HTTP registered", "namespace", api.Namespace)
+        }
+    }
+   ....
+}
+```
+
+具体就是调用了handler.RegisterName()函数，代码位于rpc/server.go：
+```
+func (s *Server) RegisterName(name string, rcvr interface{}) error {
+    if s.services == nil {
+        s.services = make(serviceRegistry)
+    }
+
+    svc := new(service)
+    svc.typ = reflect.TypeOf(rcvr)
+    rcvrVal := reflect.ValueOf(rcvr)
+    
+    ....
+    methods, subscriptions := suitableCallbacks(rcvrVal, svc.typ)
+
+    // already a previous service register under given sname, merge methods/subscriptions
+    if regsvc, present := s.services[name]; present {
+        ....
+        for _, m := range methods {
+            regsvc.callbacks[formatName(m.method.Name)] = m
+        }
+        for _, s := range subscriptions {
+            regsvc.subscriptions[formatName(s.method.Name)] = s
+        }
+        return nil
+    }
+
+    svc.name = name
+    svc.callbacks, svc.subscriptions = methods, subscriptions
+
+    ……
+
+    s.services[svc.name] = svc
+    return nil
+}
+```
+可以看到是先创建一个service实例，然后填充它的callbacks和subscriptions字段。其中suitableCallbacks()函数会检查API定义是否符合标准，然后创建callback实例放入map中。另外如果发现API属于同一个Namespace，会进行合并，因为这里的结构是map而不是数组。至此，API注册流程就分析完了，接下来分析API调用流程。
+
+
+# API调用流程：
+先试用一下API调用，有一个直观的印象：
+```
+curl -H "Content-Type: application/json" -X POST --data '{"jsonrpc":"2.0","method":"eth_getBlockByNumber","params":["0x1b4", true],"id":1}' http://192.168.0.112:8545
+
+返回结果：
+```
+{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+        "difficulty": "0x2",
+        "extraData": "0xd88301080f846765746888676f312e31302e31856c696e757800000000000000047c96a9fb02e889e64c101ef3c8431d2ad6631853eda1d25b5a615178ced02226121075fdab0484d43daf8d7379abc36d65ce9f39fdc4d03be651e7f499a42501",
+        "gasLimit": "0x6dbf37",
+        "gasUsed": "0x0",
+        "hash": "0xe9dc22411efe6539709703385713061a45d6b92ca034f723640377d5c3902eda",
+        "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "miner": "0x0000000000000000000000000000000000000000",
+        "mixHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "nonce": "0x0000000000000000",
+        "number": "0x1b4",
+        "parentHash": "0xbff4df12c1bfb10cafea04a6416162dbc46ca078eb7081f87c56c986fcdf99ce",
+        "receiptsRoot": "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421",
+        "sha3Uncles": "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
+        "size": "0x260",
+        "stateRoot": "0xefcb81a461559139b2e8d3ecc3991e98823df9acbd9bd4c418dd74dab3d8f578",
+        "timestamp": "0x5ba305e5",
+        "totalDifficulty": "0x369",
+        "transactions": [],
+        "transactionsRoot": "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421",
+        "uncles": []
+    }
+}
+```
+具体来说，请求对象需要包括下面4个字段：
+  * jsonrpc：协议版本号，固定是2.0
+  * method：请求调用的函数名，可以看到是Namespace_Method这种命名方式
+  * params： 函数参数列表，一般是一个数组
+  * id：客户端和服务器之前通信的一个标识，服务器返回响应时必须返回相同的id。可以是数字或者字符串，不建议设为NULL
+返回类似，包含以下字段：
+  * jsonrpc：协议版本号，固定是2.0
+  * result/error：返回的结果或者错误，二选一
+  * id：客户端和服务器之前通信的一个标识，服务器返回响应时必须返回相同的id。可以是数字或者字符串，不建议设为NULL
+
+API调用相关的结构和流程参见下图：
+
+
+
