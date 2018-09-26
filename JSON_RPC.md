@@ -269,8 +269,10 @@ func (s *Server) RegisterName(name string, rcvr interface{}) error {
 先试用一下API调用，有一个直观的印象：
 ```
 curl -H "Content-Type: application/json" -X POST --data '{"jsonrpc":"2.0","method":"eth_getBlockByNumber","params":["0x1b4", true],"id":1}' http://192.168.0.112:8545
+```
 
 返回结果：
+
 ```
 {
     "jsonrpc": "2.0",
@@ -299,6 +301,7 @@ curl -H "Content-Type: application/json" -X POST --data '{"jsonrpc":"2.0","metho
     }
 }
 ```
+
 具体来说，请求对象需要包括下面4个字段：
   * jsonrpc：协议版本号，固定是2.0
   * method：请求调用的函数名，可以看到是Namespace_Method这种命名方式
