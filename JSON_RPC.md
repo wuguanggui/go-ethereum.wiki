@@ -8,7 +8,7 @@ https://github.com/ethereum/wiki/wiki/JSON-RPC
 
 # API注册
 先看一张流程图：
-* [Node节点的RPC工作流程图](https://github.com/wuguanggui/checkout/blob/master/20180522131230890.png)
+![Node节点的RPC工作流程图](https://github.com/wuguanggui/checkout/blob/master/20180522131230890.png)
 
  Node启动时会调用各Service的构造函数创建Service实例。Service是一个接口，要对外暴露RPC API的模块都需要实现该接口:
 ```
