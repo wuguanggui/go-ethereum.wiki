@@ -1,6 +1,6 @@
 # 以太坊RPC源码分析
 主要实现：
- * [API注册](#API-注册)
+ * [API注册](#API-Registere)
 
  * [API调用流程](#API调用流程)
 
@@ -10,7 +10,7 @@ https://github.com/ethereum/wiki/wiki/JSON-RPC
 
 主要分析一下API注册和API调用的主要流程。
 
-# API注册
+# API Registere
 先看一张流程图：
 ![Node节点的RPC工作流程图](https://github.com/wuguanggui/checkout/blob/master/20180522131230890.png)
 
