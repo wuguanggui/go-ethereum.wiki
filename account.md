@@ -4,7 +4,7 @@
 
 # 获取钱包列表
 
-![account](https://github.com/wuguanggui/checkout/blob/master/20180524085611518.png)
+![account](https://github.com/wuguanggui/checkout/blob/master/picture/20180524085611518.png)
 
 从图中可以看出wallet、account、address这三者的区别和联系i：wallet中可能包含多个account，而每个account中包含一个address和账户所在路径（URL）(1.带三角箭头的虚线，箭头指向接口.表示类是接口所有特征和行为的实现. 2.带空心菱形的实心线，菱形指向整体,是整体与部分的关系.如车和轮胎是整体和部分的关系)
   \
