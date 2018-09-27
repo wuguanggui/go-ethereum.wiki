@@ -124,9 +124,132 @@ type txdata struct {
 
  ![singed](https://github.com/wuguanggui/checkout/blob/master/2018092702.png)
 
+可以看到，是先通过Keccak-256算法计算交易数据的hash值，然后结合账户的私钥，通过ECDSA（Elliptic Curve Digital Signature Algorithm），也就是椭圆曲线数字签名算法生成签名数据。这里有个疑问，为什么txdata里只有接收方的地址（Recipient），没有发送方的地址呢？那我们如何知道这笔交易的发起人时谁呢？实际上发送方的地址是可以根据交易数据以及签名推算出来的，参见下图：
 
+ ![singed](https://github.com/wuguanggui/checkout/blob/master/2018092703.png)
 
+至于为什么不把发送方地址放到txdata中，是为了故意隐藏发送方信息，还是为了减小数据量，就不得而知了。下面开始分析代码。上一篇文章分析过，Wallet是一个接口，具体实现在keyStoreWallet中，代码位于accounts/keystore/keystore_wallet.go中：
+```
+func (w *keystoreWallet) SignTx(account accounts.Account, tx *types.Transaction, chainID *big.Int) (*types.Transaction, error) {
+    // Make sure the requested account is contained within
+    if account.Address != w.account.Address {
+        return nil, accounts.ErrUnknownAccount
+    }
+    if account.URL != (accounts.URL{}) && account.URL != w.account.URL {
+        return nil, accounts.ErrUnknownAccount
+    }
+    // Account seems valid, request the keystore to sign
+    return w.keystore.SignTx(account, tx, chainID)
+}
+```
 
+继续跟踪KeyStore的SignTx()函数，代码位于accounts/keystore/keystore.go中：
+```
+func (ks *KeyStore) SignTx(a accounts.Account, tx *types.Transaction, chainID *big.Int) (*types.Transaction, error) {
+    // Look up the key to sign with and abort if it cannot be found
+    ks.mu.RLock()
+    defer ks.mu.RUnlock()
 
+    unlockedKey, found := ks.unlocked[a.Address]
+    if !found {
+        return nil, ErrLocked
+    }
+    // Depending on the presence of the chain ID, sign with EIP155 or homestead
+    if chainID != nil {
+        return types.SignTx(tx, types.NewEIP155Signer(chainID), unlockedKey.PrivateKey)
+    }
+    return types.SignTx(tx, types.HomesteadSigner{}, unlockedKey.PrivateKey)
+}
+```
 
+这里会首先判断账户是否已经解锁，如果已经解锁的话就可以获取它的私钥。然后创建签名器，如果要符合EIP155规范的话，需要把chainID传进去，也就是我们的“--networkid”命令行参数。最后调用一个全局函数SignTx()完成签名，代码位于core/types/transaction_signing.go：
+```
+func SignTx(tx *Transaction, s Signer, prv *ecdsa.PrivateKey) (*Transaction, error) {
+    h := s.Hash(tx)
+    sig, err := crypto.Sign(h[:], prv)
+    if err != nil {
+        return nil, err
+    }
+    return tx.WithSignature(s, sig)
+}
+```
+主要分为3个步骤：
+
+  * 生成交易的hash值
+  * 根据hash值和私钥生成签名
+  * 把签名数据填充到Transaction实例中
+
+# 2.1 生成交易的hash值
+以EIP155Signer为例，代码如下：
+
+```
+func (s EIP155Signer) Hash(tx *Transaction) common.Hash {
+    return rlpHash([]interface{}{
+        tx.data.AccountNonce,
+        tx.data.Price,
+        tx.data.GasLimit,
+        tx.data.Recipient,
+        tx.data.Amount,
+        tx.data.Payload,
+        s.chainId, uint(0), uint(0),
+    })
+}
+```
+```
+func rlpHash(x interface{}) (h common.Hash) {
+    hw := sha3.NewKeccak256()
+    rlp.Encode(hw, x)
+    hw.Sum(h[:0])
+    return h
+}
+```
+
+可以看到，先用SHA3-256生成hash值，然后再进行RLP编码。RLP是一种数据序列化方法，后面有时间再写文章分析。
+
+# 2.2 根据hash值和私钥生成签名
+crypto.Sign()函数代码位于crypto/signature_cgo.go：
+```
+// Sign calculates an ECDSA signature.
+// The produced signature is in the [R || S || V] format where V is 0 or 1.
+
+func Sign(hash []byte, prv *ecdsa.PrivateKey) (sig []byte, err error) {
+    if len(hash) != 32 {
+        return nil, fmt.Errorf("hash is required to be exactly 32 bytes (%d)", len(hash))
+    }
+    seckey := math.PaddedBigBytes(prv.D, prv.Params().BitSize/8)
+    defer zeroBytes(seckey)
+    return secp256k1.Sign(hash, seckey)
+}
+```
+这里是通过ECDSA算法生成签名数据，水平有限就不继续分析了。最终会返回的签名是一个字节数组，按R / S / V的顺序排列。
+
+# 2.3 填充签名数据
+最后一步就是把签名数据的这3个值填充到Transaction结构中了，看一下WithSignature()函数，代码位于core/types/transaction.go：
+```
+func (tx *Transaction) WithSignature(signer Signer, sig []byte) (*Transaction, error) {
+    r, s, v, err := signer.SignatureValues(tx, sig)
+    if err != nil {
+        return nil, err
+    }
+    cpy := &Transaction{data: tx.data}
+    cpy.data.R, cpy.data.S, cpy.data.V = r, s, v
+    return cpy, nil
+}
+```
+生成的签名数据是字节数组类型，需要通过signer.SignatureValues()函数转换成3个big.Int类型的数据，然后填充到Transaction结构的R / S / V字段上。可以瞄一眼这个转换函数：
+
+```
+func (fs FrontierSigner) SignatureValues(tx *Transaction, sig []byte) (r, s, v *big.Int, err error) {
+    if len(sig) != 65 {
+        panic(fmt.Sprintf("wrong size for signature: got %d, want 65", len(sig)))
+    }
+    r = new(big.Int).SetBytes(sig[:32])
+    s = new(big.Int).SetBytes(sig[32:64])
+    v = new(big.Int).SetBytes([]byte{sig[64] + 27})
+    return r, s, v, nil
+}
+```
+第0～31字节是R，第32～63字节是S，第64位加上27就可以得到V。
+
+# 3. 提交交易
 
