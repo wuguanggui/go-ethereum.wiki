@@ -6,7 +6,7 @@
 
 
 # 1 发起交易
-
+ ![transaction](https://github.com/wuguanggui/checkout/blob/master/2018092701.png)
 
 
 
