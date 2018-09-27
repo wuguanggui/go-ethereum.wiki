@@ -120,6 +120,9 @@ type txdata struct {
 可以看到，除了刚刚那些参数值，还有3个签名字段和1个hash字段。需要注意的是，from地址并不包含在该结构中。
 
 # 2. 交易签名
+创建完Transaction实例以后，会调用Wallet.SignTx()进行签名。具体流程参见下图：
+
+ ![singed](https://github.com/wuguanggui/checkout/blob/master/2018092702.png)
 
 
 
