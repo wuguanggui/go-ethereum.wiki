@@ -272,4 +272,208 @@ pending字段中包含了当前所有可被处理的交易列表，而queue字�
 
   priced字段则是把all中的交易列表按照gas price从大到小排列，如果gas price一样，则按照交易的nonce值从小到大排列。最终的目标是每次取出gas price最大、nonce最小的交易。
 
+ ![singed](https://github.com/wuguanggui/checkout/blob/master/picture/2018092705.png)
 
+我们提交交易的目标是：先把交易放入queue中记录在案，然后再从queue中选一部分放入pending中进行处理。如果发现txpool满了，则依据priced中的排序，剔除低油价的交易。另外，如果是本地（local）提交的交易，默认情况下会尽可能地保证被放入txpool中，除非显式关闭该配置。
+
+接着我们看一下txpool的默认配置：
+```
+var DefaultTxPoolConfig = TxPoolConfig{
+        Journal:   "transactions.rlp",
+        Rejournal: time.Hour,
+
+        PriceLimit: 1,
+        PriceBump:  10,
+
+        AccountSlots: 16,
+        GlobalSlots:  4096,
+        AccountQueue: 64,
+        GlobalQueue:  1024,
+
+        Lifetime: 3 * time.Hour,
+}
+```
+    * GlobalSlots：pending列表的最大长度，默认4096笔
+
+    * AccountSlots：pending中每个账户存储的交易数的阈值，超过这个数量可能会被认为是垃圾交易或者是攻击者，多余交易可能被丢弃 
+
+    * GlobalQueue：queue列表的最大长度，默认1024笔
+
+    * AccountQueue：queue中每个账户允许存储的最大交易数，超过会被丢弃，默认64笔
+
+    * PriceLimit：允许进入txpool的最低gas price，默认1 
+
+    * GweiPriceBump：如果出现两个nonce相同的交易，gas price的差值超过该阈值则用新交易替换老交易
+
+好，现在我们回到internal/ethapi/api.go，分析submitTransaction()函数：
+
+```
+func submitTransaction(ctx context.Context, b Backend, tx *types.Transaction) (common.Hash, error) {
+    if err := b.SendTx(ctx, tx); err != nil {
+        return common.Hash{}, err
+    }
+    if tx.To() == nil {
+        signer := types.MakeSigner(b.ChainConfig(), b.CurrentBlock().Number())
+        from, err := types.Sender(signer, tx)
+        if err != nil {
+            return common.Hash{}, err
+        }
+        addr := crypto.CreateAddress(from, tx.Nonce())
+        log.Info("Submitted contract creation", "fullhash", tx.Hash().Hex(), "contract", addr.Hex())
+    } else {
+        log.Info("Submitted transaction", "fullhash", tx.Hash().Hex(), "recipient", tx.To())
+    }
+    return tx.Hash(), nil
+}
+```
+
+这里有一个Backend参数，是在eth Service初始化时创建的，具体实现在EthApiBackend中，代码位于eth/api_backend.go。可以看到，这里先调用了SendTx()函数提交交易，然后如果发现目标地址为空，表明这是一个创建智能合约的交易，会创建合约地址。下面分别进行分析。
+
+
+# 3.1 提交交易到txpool
+
+```
+func (b *EthApiBackend) SendTx(ctx context.Context, signedTx *types.Transaction) error {
+    return b.eth.txPool.AddLocal(signedTx)
+}
+```
+
+继续跟踪TxPool的AddLocal()函数：
+
+```
+func (pool *TxPool) AddLocal(tx *types.Transaction) error {
+    return pool.addTx(tx, !pool.config.NoLocals)
+}
+
+func (pool *TxPool) addTx(tx *types.Transaction, local bool) error {
+    pool.mu.Lock()
+    defer pool.mu.Unlock()
+
+    // Try to inject the transaction and update any state
+    replace, err := pool.add(tx, local)
+    if err != nil {
+        return err
+    }
+    // If we added a new transaction, run promotion checks and return
+    if !replace {
+        from, _ := types.Sender(pool.signer, tx) // already validated
+        pool.promoteExecutables([]common.Address{from})
+    }
+    return nil
+}
+```
+
+这里有两个主要函数：add()和promoteExecuteables()。
+
+add()会判断是否应该把当前交易加入到queue列表中，promoteExecuteables()则会从queue中选取一些交易放入pending列表中等待执行。下面分别讨论这两个函数。
+
+## 3.1.1 TxPool.add()
+这个函数比较长，我们分成一段一段的来分析：
+```
+    // If the transaction is already known, discard it
+    hash := tx.Hash()
+    if pool.all[hash] != nil {
+        log.Trace("Discarding already known transaction", "hash", hash)
+        return false, fmt.Errorf("known transaction: %x", hash)
+    }
+```
+
+这一段是先计算交易的hash值，然后判断是不是已经在txpool 中，在的话就直接退出。   
+``` 
+   if err := pool.validateTx(tx, local); err != nil {
+        log.Trace("Discarding invalid transaction", "hash", hash, "err", err)
+        invalidTxCounter.Inc(1)
+        return false, err
+    }
+```
+
+这一段是验证交易的有效性，主要进行以下几个方面的检查：
+    * 数据量必须<32KB
+    * 交易金额必须非负（>=0）
+    * 交易的gas limit必须低于block的gas limit
+    * 签名数据必须有效，能够解析出发送者地址
+    * 交易的gas price必须高于pool设定的最低gas price（除非是本地交易）
+    * 交易的nonce值必须高于当前链上该账户的nonce值（低于则说明这笔交易已经被打包过了）
+    * 当前账户余额必须大于“交易金额 + gasprice * gaslimit”
+    * 交易的gas limit必须大于对应数据量所需的最低gas水平
+
+
+```
+    // If the transaction pool is full, discard underpriced transactions
+    if uint64(len(pool.all)) >= pool.config.GlobalSlots+pool.config.GlobalQueue {
+        // If the new transaction is underpriced, don't accept it
+        if !local && pool.priced.Underpriced(tx, pool.locals) {
+            log.Trace("Discarding underpriced transaction", "hash", hash, "price", tx.GasPrice())
+            underpricedTxCounter.Inc(1)
+            return false, ErrUnderpriced
+        }
+        // New transaction is better than our worse ones, make room for it
+        drop := pool.priced.Discard(len(pool.all)-int(pool.config.GlobalSlots+pool.config.GlobalQueue-1), pool.locals)
+        for _, tx := range drop {
+            log.Trace("Discarding freshly underpriced transaction", "hash", tx.Hash(), "price", tx.GasPrice())
+            underpricedTxCounter.Inc(1)
+            pool.removeTx(tx.Hash(), false)
+        }
+    }
+```
+
+这一段是在当前txpool已满的情况下，剔除掉低油价的交易。还记得之前有个priced字段存储了按gas price以及nonce排序的交易列表吗？这里会先把当前交易的gas price和当前池中的最低价进行比较：
+  * 如果低于最低价，直接丢弃该交易返回
+  * 如果高于最低价，则从txpool中剔除一些低价的交易
+
+```
+ // If the transaction is replacing an already pending one, do directly
+    from, _ := types.Sender(pool.signer, tx) // already validated
+    if list := pool.pending[from]; list != nil && list.Overlaps(tx) {
+        // Nonce already pending, check if required price bump is met
+        inserted, old := list.Add(tx, pool.config.PriceBump)
+        if !inserted {
+            pendingDiscardCounter.Inc(1)
+            return false, ErrReplaceUnderpriced
+        }
+        // New transaction is better, replace old one
+        if old != nil {
+            delete(pool.all, old.Hash())
+            pool.priced.Removed()
+            pendingReplaceCounter.Inc(1)
+        }
+        pool.all[tx.Hash()] = tx
+        pool.priced.Put(tx)
+        pool.journalTx(from, tx)
+
+        log.Trace("Pooled new executable transaction", "hash", hash, "from", from, "to", tx.To())
+
+        // We've directly injected a replacement transaction, notify subsystems
+        go pool.txFeed.Send(TxPreEvent{tx})
+
+        return old != nil, nil
+    }
+```
+
+这一段是为了处理两个交易nonce相同的问题。如果用户发起了一笔交易，在还没有被执行之前又用同样的nonce发起了另一笔交易，则只会保留gas price高的那一笔。这个list.Overlaps()函数就是用来判断pending列表中是否包含相同nonce的交易的。
+```   
+// New transaction isn't replacing a pending one, push into queue
+    replace, err := pool.enqueueTx(hash, tx)
+    if err != nil {
+        return false, err
+    }
+```
+
+如果之前的那些检查都没有问题，就真正调用enqueueTx()函数把交易加入到queue列表中了。
+
+```
+ // Mark local addresses and journal local transactions
+    if local {
+        pool.locals.add(from)
+    }
+    pool.journalTx(from, tx)
+```
+
+最后，如果发现这个账户是本地的，就把它加到一个白名单里，默认会保证本地交易优先被加到txpool中。
+
+至此，TxPool.add()函数就分析完了。
+
+## 3.1.2 TxPool.promoteExecuteables()
+这个函数比上面那个还长。。。主要目的是把交易从queue列表“提拔”到pending列表，代码逻辑比较清楚，具体可以参见下面这张图：
+
+ ![singed](https://github.com/wuguanggui/checkout/blob/master/picture/2018092706.png)
