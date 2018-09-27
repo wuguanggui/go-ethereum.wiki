@@ -252,4 +252,24 @@ func (fs FrontierSigner) SignatureValues(tx *Transaction, sig []byte) (r, s, v *
 第0～31字节是R，第32～63字节是S，第64位加上27就可以得到V。
 
 # 3. 提交交易
+ 签名完成以后，就需要调用submitTransaction()函数提交到交易缓冲池txpool中。
+在分析代码之前，先看下TxPool中的几个重要字段：
+```
+    pending map[common.Address]*txList         // All currently processable transactions
+    queue   map[common.Address]*txList         // Queued but non-processable transactions
+    all     map[common.Hash]*types.Transaction // All transactions to allow lookups
+    priced  *txPricedList                      // All transactions sorted by price
+```
+pending字段中包含了当前所有可被处理的交易列表，而queue字段中包含了所有不可被处理、也就是新加入进来的交易。它们是按账号地址来组织的，每个地址对应一个txList，具体内部结构参见下图：
+
+ ![singed](https://github.com/wuguanggui/checkout/blob/master/2018092704.png)
+
+可以看到txList内部包含一个txSortedMap结构，实现按nonce排序，其内部维护了两张表：
+   * 一张是包含了所有Transaction的map，key是Transaction的nonce值。之前提到过，这个nonce是随着账户的交易次数自增的一个数字，所以越新的交易，nonce值越高。
+   * 还有一张表是一个数组，包含了所有nonce值，其内部是进行过堆排序的（小顶堆），nonce值按照从大到小排列。每次调用heap.Pop()时会取出最小的nonce值，也就是最老的交易。
+
+  all字段中包含了所有的交易列表，以交易的hash作为key。
+
+  priced字段则是把all中的交易列表按照gas price从大到小排列，如果gas price一样，则按照交易的nonce值从小到大排列。最终的目标是每次取出gas price最大、nonce最小的交易。
+
 
