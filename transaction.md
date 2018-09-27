@@ -10,7 +10,7 @@
   * [广播交易](#4-广播交易)：通知EVM执行，同时把交易信息广播给其他结点
 
 
-# 1 发起交易
+# 1. 发起交易
 用户通过JSON RPC发起eth_sendTransaction请求，最终会调用PublicTransactionPoolAPI
 的实现，代码位于internal/ethapi/api.go：
 ```
