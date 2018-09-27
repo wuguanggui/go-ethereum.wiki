@@ -1,7 +1,7 @@
 # 以太坊RPC源码分析
 主要实现：
  * [API注册](#API注册)
- * [API调用流程：](# API调用流程：)
+ * [API调用流程](# API调用流程)
 
 以太坊也遵循JSON RPC规范，API列表参见以下链接：
 
@@ -268,7 +268,8 @@ func (s *Server) RegisterName(name string, rcvr interface{}) error {
 可以看到是先创建一个service实例，然后填充它的callbacks和subscriptions字段。其中suitableCallbacks()函数会检查API定义是否符合标准，然后创建callback实例放入map中。另外如果发现API属于同一个Namespace，会进行合并，因为这里的结构是map而不是数组。至此，API注册流程就分析完了，接下来分析API调用流程。
 
 
-# API调用流程：
+# API调用流程
+
 先试用一下API调用，有一个直观的印象：
 ```
 curl -H "Content-Type: application/json" -X POST --data '{"jsonrpc":"2.0","method":"eth_getBlockByNumber","params":["0x1b4", true],"id":1}' http://192.168.0.112:8545
