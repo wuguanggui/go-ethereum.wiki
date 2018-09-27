@@ -1,7 +1,7 @@
 # 以太坊RPC源码分析
 主要实现：
- [API注册](#API注册)
- [API调用流程：](# API调用流程：)
+ * [API注册](#API注册)
+ * [API调用流程：](# API调用流程：)
 以太坊也遵循JSON RPC规范，API列表参见以下链接：
 
 https://github.com/ethereum/wiki/wiki/JSON-RPC
