@@ -477,3 +477,156 @@ add()会判断是否应该把当前交易加入到queue列表中，promoteExecut
 这个函数比上面那个还长。。。主要目的是把交易从queue列表“提拔”到pending列表，代码逻辑比较清楚，具体可以参见下面这张图：
 
  ![singed](https://github.com/wuguanggui/checkout/blob/master/picture/2018092706.png)
+
+根据不同的目的可以分为3块，分别以粉色、紫色、绿色标识。
+  * 粉色部分主要是为了把queue中的交易“提拔”到pending中。当然在这之前需要先要进行一番检查：
+    * 丢弃nonce < 账户当前nonce的交易，也就是已经被打包过的交易
+    * 丢弃转账金额 + gas消耗 > 账户余额的交易，也就是会out-of-gas的交易
+    * 丢弃gas limit > block gas limit的交易，这部分交易可能会导致区块生成失败
+
+  * 紫色部分主要是为了清理pending列表，使其满足GlobalSlots和AccountSlots的限制条件：
+    * 如果有些账户的交易数超过了AccountSlots，则先按交易数最少的账户进行均衡。举例来说，如果有10个账户交易数超过了AccountSlots（默认16），其中交易数最少的账户包含20笔交易，那么先把其他9个账户的交易数量削减到20。
+    * 如果经过上面的步骤，pending的长度还是超过了GlobalSlots，那就严格按照AccountSlots进行均衡，也就是把上面的10个账户的交易数进一步削减到16。
+  * 绿色部分主要是为了清理queue列表，使其满足GlobalQueue和AccountQueue的限制条件：
+    * 如果每个账户的交易数超过了AccountQueue，丢弃多余交易
+    * 如果queue的长度超过了GlobalQueue，则把账户按最后一次心跳时间排序，然后依次去除账户中的交易，直到满足限制条件位置。
+
+这里提到一个最后一次心跳时间，其实就是账户最近一次交易的时间，用来作为账户活跃度的判断
+
+具体代码非常长，就不贴了，可以按照上面的图自行对照。
+
+# 3.2 创建智能合约地址
+  再贴一下之前创建智能合约地址的代码：
+``` 
+addr := crypto.CreateAddress(from, tx.Nonce())
+```
+参数是发送方地址和交易的nonce值，然后调用CreateAddress()方法，代码位于crypto/crypto.go：
+```
+func CreateAddress(b common.Address, nonce uint64) common.Address {
+    data, _ := rlp.EncodeToBytes([]interface{}{b, nonce})
+    return common.BytesToAddress(Keccak256(data)[12:])
+}
+```
+
+可以看到，就是先对刚刚两个参数进行RLP编码，然后计算hash值，取后20位作为合约地址。至此，提交交易部分的代码就分析完了。
+
+# 4. 广播交易
+交易提交到txpool中后，还需要广播出去，一方面通知EVM执行该交易，另一方面要把交易信息广播给其他结点。具体调用在3.1.2节中提到的promoteTx()函数中，代码位于crypto/tx_pool.go：
+
+```
+func (pool *TxPool) promoteTx(addr common.Address, hash common.Hash, tx *types.Transaction) {
+    ……
+    // Set the potentially new pending nonce and notify any subsystems of the new tx
+    pool.beats[addr] = time.Now()
+    pool.pendingState.SetNonce(addr, tx.Nonce()+1)
+
+    go pool.txFeed.Send(TxPreEvent{tx})
+}
+```
+可以看到，先更新了最后一次心跳时间，然后更新账户的nonce值，最后一行就是发送一个TxPreEvent事件，外部可以通过SubscribeTxPreEvent()函数订阅该事件：
+```
+func (pool *TxPool) SubscribeTxPreEvent(ch chan<- TxPreEvent) event.Subscription {
+    return pool.scope.Track(pool.txFeed.Subscribe(ch))
+}
+```
+
+我们只要搜索一下这个函数，就可以知道哪些组件订阅了该事件了。
+
+# 4.1 执行交易
+
+  第一个订阅的地方位于miner/worker.go：
+
+```
+func newWorker(config *params.ChainConfig, engine consensus.Engine, coinbase common.Address, eth Backend, mux *event.TypeMux) *worker {
+    ……
+
+    // Subscribe TxPreEvent for tx pool
+    worker.txSub = eth.TxPool().SubscribeTxPreEvent(worker.txCh)
+
+    ……
+
+    go worker.update()
+
+    ……
+}
+```
+
+开启了一个goroutine来接收TxPreEvent，看一下update()函数：
+
+```
+func (self *worker) update() {
+    ……
+
+        // Handle TxPreEvent
+        case ev := <-self.txCh:
+            // Apply transaction to the pending state if we're not mining
+            if atomic.LoadInt32(&self.mining) == 0 {
+                self.currentMu.Lock()
+                acc, _ := types.Sender(self.current.signer, ev.Tx)
+                txs := map[common.Address]types.Transactions{acc: {ev.Tx}}
+                txset := types.NewTransactionsByPriceAndNonce(self.current.signer, txs)
+
+                self.current.commitTransactions(self.mux, txset, self.chain, self.coinbase)
+                self.updateSnapshot()
+                self.currentMu.Unlock()
+            } else {
+                // If we're mining, but nothing is being processed, wake on new transactions
+                if self.config.Clique != nil && self.config.Clique.Period == 0 {
+                    self.commitNewWork()
+                }
+            }
+    ……
+}
+```
+
+可以看到，如果结点不挖矿的话，这里会立即调用commitTransactions()提交给EVM执行，获得本地回执。
+
+如果结点挖矿的话，miner会调用commitNewWork()，内部也会调用commitTransactions()执行交易。
+
+# 4.2 广播给其他结点
+
+ 另一个订阅的地方位于eth/handler.go：
+```
+func (pm *ProtocolManager) Start(maxPeers int) {
+    ……
+
+    pm.txSub = pm.txpool.SubscribeTxPreEvent(pm.txCh)
+    go pm.txBroadcastLoop()
+
+    ……
+}
+```
+
+同样也是启动了一个goroutine来接收TxPreEvent事件，看一下txBroadcastLoop()函数：
+
+```
+func (pm *ProtocolManager) txBroadcastLoop() {
+    for {
+        select {
+        case event := <-pm.txCh:
+            pm.BroadcastTx(event.Tx.Hash(), event.Tx)
+
+        // Err() channel will be closed when unsubscribing.
+        case <-pm.txSub.Err():
+            return
+        }
+    }
+}
+```
+继续跟踪BroadcastTx()函数：
+
+```
+func (pm *ProtocolManager) BroadcastTx(hash common.Hash, tx *types.Transaction) {
+    // Broadcast transaction to a batch of peers not knowing about it
+    peers := pm.peers.PeersWithoutTx(hash)
+    //FIXME include this again: peers = peers[:int(math.Sqrt(float64(len(peers))))]
+    for _, peer := range peers {
+        peer.SendTransactions(types.Transactions{tx})
+    }
+    log.Trace("Broadcast transaction", "hash", hash, "recipients", len(peers))
+}
+```
+
+可以看到，这里会通过P2P向所有没有该交易的结点发送该交易。
+
+
