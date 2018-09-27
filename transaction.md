@@ -1,6 +1,6 @@
 # 以太坊交易源码分析
 
- ![transaction](https://github.com/wuguanggui/checkout/blob/master/2018092701.png)
+ ![transaction](https://github.com/wuguanggui/checkout/blob/master/picture/2018092701.png)
 
 可以看到，完整流程分为以下几个步骤：
 
@@ -122,11 +122,11 @@ type txdata struct {
 # 2. 交易签名
 创建完Transaction实例以后，会调用Wallet.SignTx()进行签名。具体流程参见下图：
 
- ![singed](https://github.com/wuguanggui/checkout/blob/master/2018092702.png)
+ ![singed](https://github.com/wuguanggui/checkout/blob/master/picture/2018092702.png)
 
 可以看到，是先通过Keccak-256算法计算交易数据的hash值，然后结合账户的私钥，通过ECDSA（Elliptic Curve Digital Signature Algorithm），也就是椭圆曲线数字签名算法生成签名数据。这里有个疑问，为什么txdata里只有接收方的地址（Recipient），没有发送方的地址呢？那我们如何知道这笔交易的发起人时谁呢？实际上发送方的地址是可以根据交易数据以及签名推算出来的，参见下图：
 
- ![singed](https://github.com/wuguanggui/checkout/blob/master/2018092703.png)
+ ![singed](https://github.com/wuguanggui/checkout/blob/master/picture/2018092703.png)
 
 至于为什么不把发送方地址放到txdata中，是为了故意隐藏发送方信息，还是为了减小数据量，就不得而知了。下面开始分析代码。上一篇文章分析过，Wallet是一个接口，具体实现在keyStoreWallet中，代码位于accounts/keystore/keystore_wallet.go中：
 ```
@@ -262,7 +262,7 @@ func (fs FrontierSigner) SignatureValues(tx *Transaction, sig []byte) (r, s, v *
 ```
 pending字段中包含了当前所有可被处理的交易列表，而queue字段中包含了所有不可被处理、也就是新加入进来的交易。它们是按账号地址来组织的，每个地址对应一个txList，具体内部结构参见下图：
 
- ![singed](https://github.com/wuguanggui/checkout/blob/master/2018092704.png)
+ ![singed](https://github.com/wuguanggui/checkout/blob/master/picture/2018092704.png)
 
 可以看到txList内部包含一个txSortedMap结构，实现按nonce排序，其内部维护了两张表：
    * 一张是包含了所有Transaction的map，key是Transaction的nonce值。之前提到过，这个nonce是随着账户的交易次数自增的一个数字，所以越新的交易，nonce值越高。
