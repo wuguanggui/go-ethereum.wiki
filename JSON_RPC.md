@@ -318,7 +318,7 @@ curl -H "Content-Type: application/json" -X POST --data '{"jsonrpc":"2.0","metho
   * id：客户端和服务器之前通信的一个标识，服务器返回响应时必须返回相同的id。可以是数字或者字符串，不建议设为NULL
 
 API调用相关的结构和流程参见下图：
-![api启动流程](https://github.com/wuguanggui/checkout/blob/master/20180522132144485.png)
+![api启动流程](https://github.com/wuguanggui/checkout/blob/master/picture/20180522132144485.png)
 
 下面开始代码分析。还是回到rpc/endpoints.go中的startHTTPEndpoint()函数，主要看后半段：
 ```
@@ -509,4 +509,4 @@ func (s *Server) handle(ctx context.Context, codec ServerCodec, req *serverReque
 
 具体实现比较有意思，类似于一个单链表：
 
-![单链表](https://github.com/wuguanggui/checkout/blob/master/20180522132418117.png)
+![单链表](https://github.com/wuguanggui/checkout/blob/master/picture/20180522132418117.png)
