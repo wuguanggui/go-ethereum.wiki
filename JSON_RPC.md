@@ -359,19 +359,6 @@ func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-这里有一个Handler参数，用到了装饰者模式，其实最终实现还是在rpc.Server中。Handler是一个接口，需要实现它的ServerHTTP()函数来处理网络数据，代码如下：
-```
-func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-    ....
-    body := io.LimitReader(r.Body, maxRequestContentLength)
-    codec := NewJSONCodec(&httpReadWriteNopCloser{body, w})
-    defer codec.Close()
-
-    w.Header().Set("content-type", contentType)
-    srv.ServeSingleRequest(ctx, codec, OptionMethodInvocation)
-}
-```
-
 可以看到，首先创建一个Reader用于读取原始数据，然后创建一个JSON的编解码器，最后调用ServeSingleRequest()函数：
 
 ```
